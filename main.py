@@ -1,6 +1,6 @@
 import pyperclip
 import platform
-import time  # 添加time模块导入
+import time
 
 # 导入操作系统适配器
 from os_adapters import os_adapter
@@ -11,6 +11,7 @@ from config import DELAY, BASEIMAGE_MAPPING, FONT_FILE, BASEIMAGE_FILE, AUTO_SEN
     BASE_OVERLAY_FILE, USE_BASE_OVERLAY
 from text_fit_draw import draw_text_auto
 from image_fit_paste import paste_image_auto
+
 current_image_file = BASEIMAGE_FILE
 
 # 检测当前操作系统
@@ -18,15 +19,12 @@ current_os = platform.system()
 
 # macOS特定的热键适配
 if current_os == 'Darwin':
-    # 在macOS上将热键中的ctrl替换为cmd，将alt替换为opt
     HOTKEY = os_adapter.adapt_hotkey_for_macos(HOTKEY)
     SELECT_ALL_HOTKEY = os_adapter.adapt_hotkey_for_macos(SELECT_ALL_HOTKEY)
     CUT_HOTKEY = os_adapter.adapt_hotkey_for_macos(CUT_HOTKEY)
     PASTE_HOTKEY = os_adapter.adapt_hotkey_for_macos(PASTE_HOTKEY)
     SEND_HOTKEY = os_adapter.adapt_hotkey_for_macos(SEND_HOTKEY)
-# Linux特定的热键适配
 elif current_os == 'Linux':
-    # 在Linux上保持热键不变或进行必要的适配
     HOTKEY = os_adapter.adapt_hotkey_for_linux(HOTKEY)
     SELECT_ALL_HOTKEY = os_adapter.adapt_hotkey_for_linux(SELECT_ALL_HOTKEY)
     CUT_HOTKEY = os_adapter.adapt_hotkey_for_linux(CUT_HOTKEY)
@@ -51,74 +49,57 @@ def try_get_image():
 
 # 剪切全部文本并获取内容
 def cut_all_and_get_text() -> str:
-    """
-    模拟全选/剪切全部文本，并返回剪切得到的内容。
-    """
-    # 备份原剪贴板
     try:
         old_clip = pyperclip.paste()
-    except UnicodeDecodeError:
-        # 原剪贴板包含二进制数据，无法解码
-        old_clip = None
     except Exception:
-        # 其他异常情况
         old_clip = None
 
-    # 清空剪贴板，防止读到旧数据
     try:
         pyperclip.copy("")
     except Exception:
         pass
 
     try:
-        # 发送全选和剪切快捷键（使用跨平台函数）
         send_keystroke(SELECT_ALL_HOTKEY)
         send_keystroke(CUT_HOTKEY)
-        time.sleep(DELAY)  # 确保剪切操作完成
-
-        # 获取剪切后的内容，增加异常处理
+        time.sleep(DELAY)
         try:
             new_clip = pyperclip.paste()
-        except UnicodeDecodeError:
-            # 如果发生UTF-8解码错误，说明剪贴板可能包含二进制数据
-            print("剪贴板包含无法解码的二进制数据")
+        except Exception:
             new_clip = ""
-        except Exception as e:
-            print(f"读取剪贴板内容时出错: {e}")
-            new_clip = ""
-
         return new_clip
-    except Exception as e:
-        print(f"剪切操作失败: {e}")
-        # 出错时返回空字符串
-        return ""
     finally:
-        # 恢复原剪贴板内容（可选，根据需求决定是否需要恢复）
-        # 注意：如果注释掉下面这行，剪切后的内容将保留在剪贴板中
         if old_clip is not None:
             try:
                 pyperclip.copy(old_clip)
             except Exception:
                 pass
-        # 移除无效的pass语句
 
 
 # 主要处理逻辑
-def Start():
-    global current_image_file#保存上次使用差分
+def Start(user_input=None, is_image=False):
+    global current_image_file  # 保存上次使用差分
 
     print("Start generate...")
-    
-    # 先尝试获取文本（剪切操作）
-    text = ""
-    try:
-        text = cut_all_and_get_text()
-    except Exception as e:
-        print(f"获取文本时出错: {e}")
-        text = ""
-    
-    # 然后尝试获取图像
-    image = try_get_image()
+
+    # 如果传入了文本，就用它；否则尝试剪切
+    if user_input and not is_image:
+        text = user_input
+    else:
+        try:
+            text = cut_all_and_get_text()
+        except Exception as e:
+            print(f"获取文本时出错: {e}")
+            text = ""
+
+    # 如果是图片模式，则不使用文本
+    image = None
+    if is_image:
+        image = try_get_image()
+    elif user_input and not is_image:
+        image = None
+    else:
+        image = try_get_image()
 
     if text == "" and image is None:
         print("no text or image")
@@ -128,7 +109,6 @@ def Start():
 
     if image is not None:
         print("Get image")
-
         try:
             png_bytes = paste_image_auto(
                 image_source=current_image_file,
@@ -140,7 +120,7 @@ def Start():
                 valign="middle",
                 padding=12,
                 allow_upscale=True,
-                keep_alpha=True,  # 使用内容图 alpha 作为蒙版
+                keep_alpha=True,
             )
         except Exception as e:
             print("Generate image failed:", e)
@@ -149,7 +129,6 @@ def Start():
     elif text != "":
         print("Get text: " + text)
 
-        # 查找发送内容是否包含更换差分指令#差分名#，如果有则更换差分并移除关键字
         for keyword, img_file in BASEIMAGE_MAPPING.items():
             if keyword in text:
                 current_image_file = img_file
@@ -164,7 +143,7 @@ def Start():
                 bottom_right=IMAGE_BOX_BOTTOMRIGHT,
                 text=text,
                 color=(0, 0, 0),
-                max_font_height=64,  # 例如限制最大字号高度为 64 像素
+                max_font_height=64,
                 font_path=FONT_FILE,
             )
         except Exception as e:
@@ -178,24 +157,28 @@ def Start():
     copy_png_bytes_to_clipboard(png_bytes)
 
     if AUTO_PASTE_IMAGE:
-        send_keystroke(PASTE_HOTKEY)  # 使用跨平台函数
-
+        send_keystroke(PASTE_HOTKEY)
         time.sleep(DELAY)
-
         if AUTO_SEND_IMAGE:
-            send_keystroke(SEND_HOTKEY)  # 使用跨平台函数
+            send_keystroke(SEND_HOTKEY)
 
     print("Generate image successed!")
 
 
 # 主程序入口
 if __name__ == "__main__":
-    try:
-        # 使用操作系统适配器启动热键监听
-        os_adapter.start_hotkey_listener(HOTKEY, Start, BLOCK_HOTKEY or HOTKEY == SEND_HOTKEY)
-    except Exception as e:
-        print(f"发生错误: {e}")
-    except KeyboardInterrupt:
-        print("\n程序已被用户中断。")
-    finally:
-        print("程序已退出。")
+    while True:
+        try:
+            userInput = input("\n请输入文本: \n").strip()
+            if userInput.lower() == "image":
+                is_image = True
+            else:
+                is_image = False
+
+            Start(userInput, is_image)
+
+        except Exception as e:
+            print(f"发生错误: {e}")
+        except KeyboardInterrupt:
+            print("\n程序已被用户中断。")
+            break
